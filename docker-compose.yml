@@ -1,0 +1,195 @@
+# ══════════════════════════════════════════════════════════════════════════════
+#  SRE Homelab — docker-compose.yml
+#
+#  Step 1 services: app layer + exporters + Prometheus + Grafana
+#  Steps 2-6 will add: OTel/Tempo (traces), Loki/Promtail (logs),
+#                      Alertmanager (alerts), Locust (load generator)
+# ══════════════════════════════════════════════════════════════════════════════
+
+version: "3.8"
+
+networks:
+  observability:
+    driver: bridge   # single flat network; services reach each other by container name
+
+volumes:
+  postgres_data:    # survives container restarts
+  prometheus_data:  # keeps metric history across restarts
+  grafana_data:     # keeps dashboards/users created interactively
+
+services:
+
+  # ── Middleware ──────────────────────────────────────────────────────────────
+
+  postgres:
+    image: postgres:16.3
+    container_name: sre_postgres
+    networks: [observability]
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: orders_user
+      POSTGRES_PASSWORD: orders_pass
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orders_user -d orders"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: sre_rabbitmq
+    networks: [observability]
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    volumes:
+      # enabled_plugins activates the Prometheus plugin so RabbitMQ exposes /metrics on :15692
+      - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+    ports:
+      - "5672:5672"    # AMQP — app connects here
+      - "15672:15672"  # management UI  (guest/guest)
+      - "15692:15692"  # Prometheus metrics plugin
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # ── Application Layer ───────────────────────────────────────────────────────
+
+  orders-api:
+    build: ./app
+    container_name: sre_orders_api
+    networks: [observability]
+    environment:
+      DATABASE_URL: postgresql://orders_user:orders_pass@postgres:5432/orders
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build: ./app
+    container_name: sre_worker
+    networks: [observability]
+    command: python worker.py    # overrides the default CMD (uvicorn) in the Dockerfile
+    environment:
+      DATABASE_URL: postgresql://orders_user:orders_pass@postgres:5432/orders
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ── Exporters ──────────────────────────────────────────────────────────────
+  # An "exporter" is a sidecar that speaks Postgres/OS/etc. natively and
+  # translates the stats into Prometheus text format so Prometheus can scrape them.
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: sre_postgres_exporter
+    networks: [observability]
+    environment:
+      DATA_SOURCE_NAME: "postgresql://orders_user:orders_pass@postgres:5432/orders?sslmode=disable"
+    ports:
+      - "9187:9187"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.1
+    container_name: sre_node_exporter
+    networks: [observability]
+    pid: host    # shares the host's PID namespace so it can read /proc/<pid> for every process
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    command:
+      - "--path.procfs=/host/proc"
+      - "--path.sysfs=/host/sys"
+      # $$ is docker-compose escaping for a literal $; excludes virtual/pseudo filesystems
+      - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)"
+    ports:
+      - "9100:9100"
+    restart: unless-stopped
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    container_name: sre_cadvisor
+    networks: [observability]
+    privileged: true    # needs elevated access to read cgroup and namespace info
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    command:
+      # reduce housekeeping frequency to lower CPU overhead on a laptop
+      - "--housekeeping_interval=10s"
+      - "--max_housekeeping_interval=15s"
+      # disable metrics we won't use in this lab to keep memory down
+      - "--disable_metrics=disk,network,tcp,udp,percpu,sched,process"
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  # ── Observability Platform ──────────────────────────────────────────────────
+
+  prometheus:
+    image: prom/prometheus:v2.52.0
+    container_name: sre_prometheus
+    networks: [observability]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro    # empty in Step 1; alert rules added in Step 4
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=7d"
+      # --web.enable-lifecycle lets you reload config with: curl -X POST localhost:9090/-/reload
+      - "--web.enable-lifecycle"
+    ports:
+      - "9090:9090"
+    depends_on:
+      - orders-api
+      - node-exporter
+      - cadvisor
+      - postgres-exporter
+      - rabbitmq
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.0.0
+    container_name: sre_grafana
+    networks: [observability]
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro    # datasources + dashboard providers
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro    # dashboard JSON files (Step 3+)
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # anonymous viewer access — handy for demos, disable in real setups
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped

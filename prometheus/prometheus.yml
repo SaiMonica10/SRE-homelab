@@ -1,0 +1,50 @@
+# Prometheus configuration for SRE Homelab
+# global defaults apply to every scrape job unless overridden
+
+global:
+  scrape_interval: 15s      # pull metrics from every target every 15 seconds
+  evaluation_interval: 15s  # evaluate alert rules every 15 seconds
+
+# rule_files: empty dir in Step 1; alert rules (.yml files) added in Step 4
+rule_files:
+  - "/etc/prometheus/rules/*.yml"
+
+scrape_configs:
+
+  # ── App Layer ────────────────────────────────────────────────────────────────
+  # The app exposes its own /metrics endpoint using the prometheus-client library.
+  # No exporter needed — the app speaks Prometheus format natively.
+  - job_name: "orders-api"
+    static_configs:
+      - targets: ["orders-api:8000"]
+    # metrics_path defaults to /metrics — omitted here for clarity
+
+  # ── Host / VM Layer ──────────────────────────────────────────────────────────
+  # node-exporter reads /proc and /sys from the host OS and translates them into
+  # ~1000 metrics: CPU, memory, disk I/O, network, filesystem.
+  # In production, every VM/bare-metal node runs one node-exporter.
+  - job_name: "node-exporter"
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  # ── Container / Pod Layer ────────────────────────────────────────────────────
+  # cAdvisor reads cgroup data to expose per-container CPU, memory, and I/O.
+  # In a Kubernetes cluster, cAdvisor runs as a DaemonSet on each node.
+  - job_name: "cadvisor"
+    static_configs:
+      - targets: ["cadvisor:8080"]
+    # cAdvisor exposes metrics at /metrics by default
+
+  # ── Middleware Layer — Postgres ──────────────────────────────────────────────
+  # postgres-exporter connects to Postgres, runs internal queries (pg_stat_*),
+  # and re-exposes the results in Prometheus format.
+  - job_name: "postgres-exporter"
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  # ── Middleware Layer — RabbitMQ ──────────────────────────────────────────────
+  # The rabbitmq_prometheus plugin (enabled in rabbitmq/enabled_plugins) adds a
+  # native /metrics endpoint on port 15692; no separate exporter needed.
+  - job_name: "rabbitmq"
+    static_configs:
+      - targets: ["rabbitmq:15692"]
