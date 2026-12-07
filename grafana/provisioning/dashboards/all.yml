@@ -1,0 +1,12 @@
+# Grafana dashboard provider — tells Grafana to watch a folder for JSON dashboard files.
+# Empty in Step 1; topology.json and slo-budget.json added in Step 3.
+
+apiVersion: 1
+
+providers:
+  - name: default
+    type: file
+    updateIntervalSeconds: 30   # Grafana re-reads the folder every 30 s, so you can drop a JSON and see it appear
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: true

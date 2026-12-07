@@ -1,0 +1,16 @@
+# Grafana datasource provisioning — loaded automatically at startup.
+# Step 1: Prometheus only.
+# Step 2 will add: Loki (logs) and Tempo (traces).
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus          # fixed UID so dashboard JSON can reference it by ID, not by display name
+    url: http://prometheus:9090
+    isDefault: true
+    access: proxy            # Grafana backend makes the query; browser never talks to Prometheus directly
+    jsonData:
+      httpMethod: POST       # POST is required for long PromQL queries that exceed URL length limits
+      timeInterval: "15s"    # matches prometheus scrape_interval so graphs don't show phantom gaps
