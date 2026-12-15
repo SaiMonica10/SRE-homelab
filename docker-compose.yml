@@ -16,6 +16,8 @@ volumes:
   postgres_data:    # survives container restarts
   prometheus_data:  # keeps metric history across restarts
   grafana_data:     # keeps dashboards/users created interactively
+  loki_data:        # log chunks written by Loki
+  tempo_data:       # trace blocks written by Tempo
 
 services:
 
@@ -68,6 +70,8 @@ services:
     environment:
       DATABASE_URL: postgresql://orders_user:orders_pass@postgres:5432/orders
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SERVICE_NAME: orders-api
     ports:
       - "8000:8000"
     depends_on:
@@ -85,6 +89,8 @@ services:
     environment:
       DATABASE_URL: postgresql://orders_user:orders_pass@postgres:5432/orders
       RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_SERVICE_NAME: worker
     depends_on:
       postgres:
         condition: service_healthy
@@ -173,6 +179,57 @@ services:
       - rabbitmq
     restart: unless-stopped
 
+  # ── Step 2: Traces + Logs ──────────────────────────────────────────────────
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.102.0
+    container_name: sre_otel_collector
+    networks: [observability]
+    volumes:
+      - ./otel-collector/config.yml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "4317:4317"   # OTLP gRPC — for apps that prefer gRPC
+      - "4318:4318"   # OTLP HTTP — used by orders-api and worker
+    depends_on:
+      - tempo
+    restart: unless-stopped
+
+  tempo:
+    image: grafana/tempo:2.4.2
+    container_name: sre_tempo
+    networks: [observability]
+    volumes:
+      - ./tempo/tempo-config.yml:/etc/tempo/config.yml:ro
+      - tempo_data:/var/tempo
+    command: ["-config.file=/etc/tempo/config.yml"]
+    ports:
+      - "3200:3200"   # HTTP API — Grafana queries traces here
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.0.0
+    container_name: sre_loki
+    networks: [observability]
+    volumes:
+      - ./loki/loki-config.yml:/etc/loki/config.yml:ro
+      - loki_data:/loki
+    command: ["-config.file=/etc/loki/config.yml"]
+    ports:
+      - "3100:3100"
+    restart: unless-stopped
+
+  promtail:
+    image: grafana/promtail:3.0.0
+    container_name: sre_promtail
+    networks: [observability]
+    volumes:
+      - ./promtail/promtail-config.yml:/etc/promtail/config.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock   # Docker socket for container log discovery
+    command: ["-config.file=/etc/promtail/config.yml"]
+    depends_on:
+      - loki
+    restart: unless-stopped
+
   grafana:
     image: grafana/grafana:11.0.0
     container_name: sre_grafana
@@ -192,4 +249,6 @@ services:
       - "3000:3000"
     depends_on:
       - prometheus
+      - loki
+      - tempo
     restart: unless-stopped

@@ -1,0 +1,28 @@
+# Tempo — distributed trace storage.
+# Receives OTLP gRPC from the OTel Collector on :4317 (internal only, not host-exposed).
+# Grafana queries traces via HTTP on :3200.
+
+server:
+  http_listen_port: 3200
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+
+ingester:
+  max_block_duration: 5m
+
+compactor:
+  compaction:
+    block_retention: 48h
+
+storage:
+  trace:
+    backend: local
+    local:
+      path: /var/tempo/blocks
+    wal:
+      path: /var/tempo/wal

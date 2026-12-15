@@ -53,6 +53,18 @@ graph TD
     GF -->|query| PROM
     GF -->|query| LOKI
     GF -->|query| TEMPO
+
+    subgraph Observability Agent
+        AGT[obs-agent<br/>Python :8001]
+    end
+
+    OR[OpenRouter API<br/>free models — no cost]
+
+    PROM -->|HTTP API — metrics + alerts| AGT
+    AM -->|HTTP API — firing alerts| AGT
+    AGT -->|tool-use queries| PROM
+    AGT -->|LLM inference via OpenAI-compat API| OR
+    AGT -->|structured diagnosis :8001/dashboard| GF
 ```
 
 ---
@@ -101,9 +113,22 @@ SRE-homelab/
 │       ├── topology.json           # Step 3 — layered green/amber/red
 │       └── slo-budget.json         # Step 3 — error budget + burn rate
 │
-└── load-generator/
-    ├── locustfile.py               # Step 5
-    └── Dockerfile
+├── load-generator/
+│   ├── locustfile.py               # Step 5
+│   └── Dockerfile
+│
+└── agent/                          # Step 7 — Observability Agent
+    ├── Dockerfile
+    ├── requirements.txt
+    ├── main.py                     # FastAPI; /diagnosis, /anomalies, /health, /dashboard
+    ├── poller.py                   # Prometheus HTTP API + Alertmanager polling loop (30 s)
+    ├── detector.py                 # Rolling Z-score drift detection per metric
+    ├── tools.py                    # LLM tool definitions: query_prometheus, list_alerts, etc.
+    ├── llm.py                      # Backend abstraction — Ollama or Groq, same interface
+    ├── diagnose.py                 # Calls LLM with tool use; returns structured JSON RCA
+    ├── reporter.py                 # Appends diagnoses.jsonl; serves /diagnosis
+    └── templates/
+        └── dashboard.html          # Manager-facing HTML status page
 ```
 
 ---
@@ -230,6 +255,131 @@ For each function, the script prints which alerts *should* fire and shows how to
 
 ---
 
+### Step 7 — Observability Agent: drift detection + LLM-assisted root cause analysis
+**Status: 🔜 Upcoming**
+
+**Goal:** A self-contained Python agent service (zero cost) that monitors the full stack, detects metric drift statistically, and uses a free LLM via OpenRouter to reason across layers and produce a manager-readable diagnosis — all inside Docker Compose.
+
+**LLM Backend — OpenRouter (free models, OpenAI-compatible API):**
+
+OpenRouter exposes free models (`:free` suffix) under the same API contract as OpenAI, so the `openai` Python SDK works out of the box with just a `base_url` swap. No new library needed.
+
+| Model | Strengths | Tool use |
+|-------|-----------|---------|
+| `meta-llama/llama-3.1-8b-instruct:free` | Best free tool-use support, fast | Yes |
+| `google/gemma-2-9b-it:free` | Strong reasoning, good at structured output | Yes |
+| `mistralai/mistral-7b-instruct:free` | Concise, low hallucination rate | Yes |
+
+Default: `meta-llama/llama-3.1-8b-instruct:free`. Override via `OPENROUTER_MODEL` env var — no code changes.
+
+**Required env var:** `OPENROUTER_API_KEY=<your key>` (set in `.env`, gitignored).
+
+**Components:**
+
+| File | Responsibility |
+|------|---------------|
+| `poller.py` | Queries Prometheus HTTP API + Alertmanager every 30 s; stores snapshots in a rolling deque |
+| `detector.py` | Computes Z-score per metric against a 30-min rolling baseline; emits `Anomaly` event when drift > 3σ |
+| `tools.py` | LLM tool definitions: `query_prometheus(promql)`, `list_active_alerts()`, `get_metric_history(metric, window)` |
+| `llm.py` | OpenRouter client — wraps `openai` SDK with `base_url=https://openrouter.ai/api/v1`; handles tool-use loop |
+| `diagnose.py` | On anomaly/alert: calls LLM with tool use; LLM pulls correlated metrics and returns structured JSON RCA |
+| `reporter.py` | Appends to `diagnoses.jsonl`; exposes latest via `/diagnosis` |
+| `main.py` | FastAPI; serves `/diagnosis`, `/anomalies`, `/health`, `/dashboard` (HTML) |
+| `templates/dashboard.html` | Manager-facing status page: layer health badges + latest RCA in plain English |
+
+**Core concept — two-stage detection:**
+```
+Stage 1 (local, instant):  poller → detector → Anomaly event
+                           Z-score > 3σ from 30-min rolling baseline
+                           catches slow drifts before Prometheus rules fire
+
+Stage 2 (LLM, deep):       Anomaly/Alert → diagnose.py → OpenRouter (free model)
+                           LLM calls query_prometheus() to pull correlated metrics
+                           across all layers, then returns:
+                           {
+                             "likely_cause":    "PostgreSQL connection pool saturated",
+                             "affected_layer":  "middleware",
+                             "evidence":        ["pg_stat_activity_count +4.2σ", "p95 latency +340ms"],
+                             "remediation":     ["docker compose restart postgres", "review pool size"]
+                           }
+```
+
+**Why Z-score beats fixed alert thresholds:**
+Prometheus rules fire on hardcoded values (`error_rate > 1%`). A slow drift — CPU climbing from 20% to 60% over 20 minutes — never crosses the threshold until it is already a problem. Rolling Z-score catches statistically unusual behaviour relative to recent normal, surfacing issues earlier with fewer false positives. This is the same technique used in production AIOps platforms (Moogsoft, Dynatrace Davis), applied with scipy and numpy at zero cost.
+
+**OpenRouter tool-use flow (example):**
+```
+anomaly detected: pg_stat_activity_count is 4.2σ above 30-min baseline
+
+  → openai.ChatCompletion(
+        base_url = "https://openrouter.ai/api/v1",
+        model    = "meta-llama/llama-3.1-8b-instruct:free",
+        tools    = [query_prometheus, list_active_alerts, get_metric_history]
+    )
+
+  → LLM calls:  query_prometheus("pg_stat_activity_count[10m]")
+  → LLM calls:  query_prometheus("http_request_duration_seconds{quantile='0.95'}[10m]")
+  → LLM calls:  list_active_alerts()
+  → LLM stops, returns:
+      {
+        "likely_cause":   "PostgreSQL connection pool saturated",
+        "affected_layer": "middleware",
+        "evidence":       ["97/100 connections active", "p95 latency +340ms"],
+        "remediation":    ["docker compose restart postgres", "reduce pool size"]
+      }
+  → dashboard:  RED badge on Middleware row + plain-English summary
+```
+
+**Manager Demo Script:**
+```bash
+# 1. Start the full stack
+docker compose up -d
+
+# 2. Let baseline settle (2 min of normal load)
+docker compose run --rm load-generator locust --headless -u 20 -r 2 --run-time 2m
+
+# 3. Inject a failure
+./chaos.sh break_postgres
+
+# 4. Watch the agent detect and diagnose — before Prometheus alert fires
+watch -n 5 "curl -s http://localhost:8001/diagnosis | jq ."
+
+# 5. Open the manager dashboard
+start http://localhost:8001/dashboard
+```
+
+**Expected dashboard output after `break_postgres`:**
+```
+System Status:  RED — Middleware layer
+
+Likely Cause:   PostgreSQL connection pool saturated
+Affected Layer: middleware
+Detected:       34 s before Prometheus alert fired
+
+Evidence:
+  - pg_stat_activity_count: 4.2σ above 30-min baseline (97 connections, limit 100)
+  - http_request_duration_seconds p95: +340 ms vs baseline
+  - orders_created_total rate: dropped 80% in last 60 s
+
+Remediation:
+  1. docker compose restart postgres
+  2. Reduce max_connections or increase pool size in app config
+  3. Check pg_hba.conf for connection leaks
+```
+
+**What to explore after Step 7:**
+| URL | What to look for |
+|-----|-----------------|
+| `http://localhost:8001/dashboard` | Manager-facing HTML: layer status badges + latest RCA |
+| `http://localhost:8001/diagnosis` | Full structured JSON diagnosis |
+| `http://localhost:8001/anomalies` | All drift events detected in the last hour |
+| Run `chaos.sh break_postgres` | Agent surfaces root cause ~30 s before Prometheus fires |
+| Run `chaos.sh add_latency` | Agent traces latency spike to network layer, not DB |
+| Run `chaos.sh kill_worker` | Agent detects queue depth drift, correlates with worker absence |
+| Change `OPENROUTER_MODEL` env var | Swap free models (llama3.1, gemma2, mistral) and compare diagnosis quality |
+
+---
+
 ## RAM Budget (8 GB host)
 
 | Service | Approx. RSS |
@@ -245,7 +395,10 @@ For each function, the script prints which alerts *should* fire and shows how to
 | node-exporter + cAdvisor | ~80 MB |
 | postgres-exporter | ~30 MB |
 | Locust | ~100 MB |
-| **Total** | **~1.7 GB** |
+| obs-agent (FastAPI + detector) | ~120 MB |
+| **Total** | **~1.82 GB** |
+
+> LLM inference is handled by OpenRouter (external API, free models) — no local GPU or extra RAM required.
 
 ---
 

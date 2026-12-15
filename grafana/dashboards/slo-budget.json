@@ -1,0 +1,271 @@
+{
+  "id": null,
+  "uid": "slo-budget",
+  "title": "SLO — Error Budget",
+  "description": "SLO = 99.5% availability. Error budget = the 0.5% of requests that are allowed to fail. Burn rate tells you how fast budget is draining. If burn rate > 14.4, the budget exhausts in 2 hours — page someone.",
+  "tags": ["homelab", "step-3", "slo"],
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": { "from": "now-24h", "to": "now" },
+  "schemaVersion": 38,
+  "version": 1,
+  "panels": [
+
+    {
+      "id": 1, "type": "gauge", "title": "Error Budget Remaining (7d)",
+      "description": "How much of the 0.5% error budget is still unused over the last 7 days. 100% = no errors at all. 0% = SLO breached. Treat anything below 25% as a warning to slow down risky changes.",
+      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "clamp_min((1 - (sum(increase(http_requests_total{status=~\"5..\"}[7d])) / sum(increase(http_requests_total[7d]))) / 0.005) * 100, 0)",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"] },
+        "orientation": "auto",
+        "showThresholdLabels": true,
+        "showThresholdMarkers": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0, "max": 100,
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red",     "value": null },
+              { "color": "#EAB839", "value": 10   },
+              { "color": "green",   "value": 25   }
+            ]
+          }
+        }
+      }
+    },
+
+    {
+      "id": 2, "type": "stat", "title": "Burn Rate (1h)",
+      "description": "Current error rate / allowed error rate (0.5%). Burn rate = 1 means budget drains on schedule. Burn rate = 14.4 means budget exhausts in 2h (P1 — page now). Burn rate = 6 means exhausts in 1 day (P2 — ticket).",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "(sum(rate(http_requests_total{status=~\"5..\"}[1h])) / sum(rate(http_requests_total[1h]))) / 0.005",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "area", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 1,
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",   "value": null },
+              { "color": "#EAB839", "value": 1    },
+              { "color": "red",     "value": 6    }
+            ]
+          }
+        }
+      }
+    },
+
+    {
+      "id": 3, "type": "stat", "title": "SLO Compliance (24h)",
+      "description": "Percentage of requests that succeeded in the last 24h. SLO target = 99.5%. Green ≥99.5%, amber ≥99%, red <99%.",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "(1 - sum(increase(http_requests_total{status=~\"5..\"}[24h])) / sum(increase(http_requests_total[24h]))) * 100",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "none", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 3,
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red",     "value": null  },
+              { "color": "#EAB839", "value": 99.0  },
+              { "color": "green",   "value": 99.5  }
+            ]
+          }
+        }
+      }
+    },
+
+    {
+      "id": 4, "type": "stat", "title": "Total Requests (24h)",
+      "description": "Total number of requests received in the last 24 hours. Use this to understand the denominator when calculating error rates.",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "sum(increase(http_requests_total[24h]))",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "none", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] }
+        }
+      }
+    },
+
+    {
+      "id": 5, "type": "stat", "title": "Orders Created (24h)",
+      "description": "Successful orders over the last 24h. Business-level counter. If this is much lower than Total Requests, many requests are failing.",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "sum(increase(orders_created_total[24h]))",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "none", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] }
+        }
+      }
+    },
+
+    {
+      "id": 6, "type": "stat", "title": "Errors (24h)",
+      "description": "Total 5xx responses in the last 24h. This is the numerator of your error rate.",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "sum(increase(http_requests_total{status=~\"5..\"}[24h]))",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "none", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",   "value": null },
+              { "color": "#EAB839", "value": 1    },
+              { "color": "red",     "value": 10   }
+            ]
+          }
+        }
+      }
+    },
+
+    {
+      "id": 7, "type": "stat", "title": "p99 Latency (5m)",
+      "description": "99th-percentile latency over the last 5 minutes. The tail latency your slowest 1% of users experience.",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "area", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",   "value": null },
+              { "color": "#EAB839", "value": 0.5  },
+              { "color": "red",     "value": 1.0  }
+            ]
+          }
+        }
+      }
+    },
+
+    {
+      "id": 8, "type": "timeseries", "title": "Error Rate over Time",
+      "description": "5m rolling error rate. The horizontal dashed line at 0.5% is the SLO budget boundary — sustained time above that line drains your budget. The 1h rate smooths out spikes and is what multi-window burn-rate alerts use.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "sum(rate(http_requests_total{status=~\"5..\"}[5m])) / sum(rate(http_requests_total[5m]))",
+          "legendFormat": "error rate (5m)", "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "sum(rate(http_requests_total{status=~\"5..\"}[1h])) / sum(rate(http_requests_total[1h]))",
+          "legendFormat": "error rate (1h)", "refId": "B"
+        }
+      ],
+      "options": {
+        "tooltip": { "mode": "multi" },
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": { "mode": "palette-classic" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null    },
+              { "color": "red",   "value": 0.005   }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": { "mode": "dashed" }
+          }
+        }
+      }
+    },
+
+    {
+      "id": 9, "type": "timeseries", "title": "Request Latency — p50 / p95 / p99",
+      "description": "p50 = median latency (typical user experience). p95 = what 95% of users see. p99 = tail latency. SLO latency target is typically p95 < 500ms. If p99 spikes but p50 stays flat, only a small fraction of requests are slow (often DB lock contention).",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(http_request_duration_seconds_bucket[2m])))",
+          "legendFormat": "p50", "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[2m])))",
+          "legendFormat": "p95", "refId": "B"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket[2m])))",
+          "legendFormat": "p99", "refId": "C"
+        }
+      ],
+      "options": {
+        "tooltip": { "mode": "multi" },
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": { "mode": "palette-classic" }
+        }
+      }
+    }
+
+  ]
+}
