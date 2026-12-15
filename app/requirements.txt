@@ -3,3 +3,10 @@ uvicorn[standard]==0.30.1
 pika==1.3.2
 psycopg2-binary==2.9.9
 prometheus-client==0.20.0
+
+# Step 2 — OpenTelemetry: tracing + OTLP HTTP export + auto-instrumentation
+opentelemetry-api==1.25.0
+opentelemetry-sdk==1.25.0
+opentelemetry-exporter-otlp-proto-http==1.25.0
+opentelemetry-instrumentation-fastapi==0.46b0
+opentelemetry-instrumentation-psycopg2==0.46b0

@@ -1,16 +1,49 @@
 # Grafana datasource provisioning — loaded automatically at startup.
-# Step 1: Prometheus only.
-# Step 2 will add: Loki (logs) and Tempo (traces).
+# Fixed UIDs let dashboard JSON reference datasources by ID rather than display name.
 
 apiVersion: 1
 
 datasources:
+
   - name: Prometheus
     type: prometheus
-    uid: prometheus          # fixed UID so dashboard JSON can reference it by ID, not by display name
+    uid: prometheus
     url: http://prometheus:9090
     isDefault: true
-    access: proxy            # Grafana backend makes the query; browser never talks to Prometheus directly
+    access: proxy
     jsonData:
-      httpMethod: POST       # POST is required for long PromQL queries that exceed URL length limits
+      httpMethod: POST       # POST required for long PromQL queries that exceed URL length limits
       timeInterval: "15s"    # matches prometheus scrape_interval so graphs don't show phantom gaps
+
+  - name: Loki
+    type: loki
+    uid: loki
+    url: http://loki:3100
+    access: proxy
+    jsonData:
+      # Derived field: extract trace_id from JSON log lines and make it a
+      # clickable link that jumps straight to the matching trace in Tempo.
+      derivedFields:
+        - name: TraceID
+          matcherRegex: '"trace_id":"([a-f0-9]{32})"'
+          url: "${__value.raw}"
+          datasourceUid: tempo
+
+  - name: Tempo
+    type: tempo
+    uid: tempo
+    url: http://tempo:3200
+    access: proxy
+    jsonData:
+      # Trace → Logs: from a Tempo span, jump to the matching Loki logs.
+      tracesToLogsV2:
+        datasourceUid: loki
+        filterByTraceID: true
+        filterBySpanID: false
+      # Trace → Metrics: link service map nodes to Prometheus.
+      serviceMap:
+        datasourceUid: prometheus
+      nodeGraph:
+        enabled: true
+      lokiSearch:
+        datasourceUid: loki

@@ -1,0 +1,401 @@
+{
+  "id": null,
+  "uid": "topology",
+  "title": "Service Topology",
+  "description": "Layered health view: App → Middleware → Containers → Host. Stat panels go green/amber/red based on thresholds. If only one row turns red, the problem is isolated to that layer.",
+  "tags": ["homelab", "step-3"],
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": { "from": "now-30m", "to": "now" },
+  "schemaVersion": 38,
+  "version": 1,
+  "panels": [
+
+    { "id": 1, "type": "row", "title": "App Layer", "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 } },
+
+    {
+      "id": 2, "type": "stat", "title": "Request Rate",
+      "description": "Total HTTP requests/s across all business endpoints. Excludes /health, /ready, /metrics.",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "sum(rate(http_requests_total[2m]))",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "area", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] }
+        }
+      }
+    },
+
+    {
+      "id": 3, "type": "stat", "title": "Error Rate",
+      "description": "5xx responses / total responses. SLO budget is 0.5%. Green <1%, amber <5%, red ≥5%.",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "sum(rate(http_requests_total{status=~\"5..\"}[2m])) / sum(rate(http_requests_total[2m]))",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "area", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",   "value": null },
+              { "color": "#EAB839", "value": 0.01 },
+              { "color": "red",     "value": 0.05 }
+            ]
+          }
+        }
+      }
+    },
+
+    {
+      "id": 4, "type": "stat", "title": "p95 Latency",
+      "description": "95th-percentile request latency. 95% of requests complete faster than this. Green <200ms, amber <500ms, red ≥500ms.",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[2m])))",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "area", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",   "value": null },
+              { "color": "#EAB839", "value": 0.2  },
+              { "color": "red",     "value": 0.5  }
+            ]
+          }
+        }
+      }
+    },
+
+    {
+      "id": 5, "type": "stat", "title": "Orders / min",
+      "description": "Successfully created orders per minute. Business-level throughput signal. If this drops while request rate stays up, orders are failing silently.",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 1 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "rate(orders_created_total[2m]) * 60",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "area", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "thresholds" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] }
+        }
+      }
+    },
+
+    { "id": 6, "type": "row", "title": "Middleware", "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 } },
+
+    {
+      "id": 7, "type": "stat", "title": "Postgres Connections",
+      "description": "Active DB connections against the orders database. max_connections defaults to 100. Green <50, amber <80, red ≥80.",
+      "gridPos": { "h": 4, "w": 8, "x": 0, "y": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "pg_stat_database_numbackends{datname=\"orders\"}",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "area", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",   "value": null },
+              { "color": "#EAB839", "value": 50   },
+              { "color": "red",     "value": 80   }
+            ]
+          }
+        }
+      }
+    },
+
+    {
+      "id": 8, "type": "stat", "title": "RabbitMQ Queue Depth",
+      "description": "Messages waiting in the 'orders' queue. A growing backlog means the worker is falling behind. Green <10, amber <50, red ≥50.",
+      "gridPos": { "h": 4, "w": 8, "x": 8, "y": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "rabbitmq_queue_messages{queue=\"orders\"}",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "area", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",   "value": null },
+              { "color": "#EAB839", "value": 10   },
+              { "color": "red",     "value": 50   }
+            ]
+          }
+        }
+      }
+    },
+
+    {
+      "id": 9, "type": "stat", "title": "Postgres Up",
+      "description": "pg_up = 1 if postgres-exporter can reach the DB. If this is 0, the entire app stack is down.",
+      "gridPos": { "h": 4, "w": 8, "x": 16, "y": 6 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "pg_up",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "none", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red"   }, "1": { "text": "UP", "color": "green" } } }
+          ],
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red",   "value": null },
+              { "color": "green", "value": 1    }
+            ]
+          }
+        }
+      }
+    },
+
+    { "id": 10, "type": "row", "title": "Containers  (cAdvisor)", "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 10 } },
+
+    {
+      "id": 11, "type": "stat", "title": "orders-api CPU %",
+      "description": "CPU % consumed by the orders-api container. rate(container_cpu_usage_seconds_total[2m]) * 100.",
+      "gridPos": { "h": 4, "w": 8, "x": 0, "y": 11 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "rate(container_cpu_usage_seconds_total{name=\"sre_orders_api\"}[2m]) * 100",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "area", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",   "value": null },
+              { "color": "#EAB839", "value": 70   },
+              { "color": "red",     "value": 85   }
+            ]
+          }
+        }
+      }
+    },
+
+    {
+      "id": 12, "type": "stat", "title": "worker CPU %",
+      "description": "CPU % consumed by the worker container.",
+      "gridPos": { "h": 4, "w": 8, "x": 8, "y": 11 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "rate(container_cpu_usage_seconds_total{name=\"sre_worker\"}[2m]) * 100",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "area", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",   "value": null },
+              { "color": "#EAB839", "value": 70   },
+              { "color": "red",     "value": 85   }
+            ]
+          }
+        }
+      }
+    },
+
+    {
+      "id": 13, "type": "stat", "title": "orders-api Memory",
+      "description": "RSS memory used by the orders-api container. Green <100 MB, amber <200 MB, red ≥200 MB.",
+      "gridPos": { "h": 4, "w": 8, "x": 16, "y": 11 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "container_memory_usage_bytes{name=\"sre_orders_api\"}",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "area", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",   "value": null      },
+              { "color": "#EAB839", "value": 104857600 },
+              { "color": "red",     "value": 209715200 }
+            ]
+          }
+        }
+      }
+    },
+
+    { "id": 14, "type": "row", "title": "Host / VM  (node-exporter)", "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 15 } },
+
+    {
+      "id": 15, "type": "stat", "title": "Host CPU %",
+      "description": "Host CPU usage = 100 - idle%. In a real environment this is the VM/server metric. Green <70%, amber <85%, red ≥85%.",
+      "gridPos": { "h": 4, "w": 8, "x": 0, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "100 - (avg(rate(node_cpu_seconds_total{mode=\"idle\"}[2m])) * 100)",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "area", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",   "value": null },
+              { "color": "#EAB839", "value": 70   },
+              { "color": "red",     "value": 85   }
+            ]
+          }
+        }
+      }
+    },
+
+    {
+      "id": 16, "type": "stat", "title": "Host Memory %",
+      "description": "Host memory used % = (1 - MemAvailable/MemTotal) * 100. Green <70%, amber <85%, red ≥85%.",
+      "gridPos": { "h": 4, "w": 8, "x": 8, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "area", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",   "value": null },
+              { "color": "#EAB839", "value": 70   },
+              { "color": "red",     "value": 85   }
+            ]
+          }
+        }
+      }
+    },
+
+    {
+      "id": 17, "type": "stat", "title": "Disk Used %",
+      "description": "Root filesystem usage. Green <70%, amber <85%, red ≥85%. Excludes tmpfs (in-memory) mounts.",
+      "gridPos": { "h": 4, "w": 8, "x": 16, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "expr": "100 - (node_filesystem_avail_bytes{mountpoint=\"/\",fstype!=\"tmpfs\"} / node_filesystem_size_bytes{mountpoint=\"/\",fstype!=\"tmpfs\"} * 100)",
+        "legendFormat": "", "refId": "A"
+      }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background", "graphMode": "area", "textMode": "auto" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",   "value": null },
+              { "color": "#EAB839", "value": 70   },
+              { "color": "red",     "value": 85   }
+            ]
+          }
+        }
+      }
+    },
+
+    { "id": 18, "type": "row", "title": "Order Flow", "collapsed": false,
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 20 } },
+
+    {
+      "id": 19, "type": "timeseries", "title": "Orders Created vs Errors (per min)",
+      "description": "If the error line rises while the orders line falls, the app is struggling. If both drop together, the load generator stopped.",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 21 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "rate(orders_created_total[2m]) * 60",
+          "legendFormat": "orders/min", "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "expr": "rate(order_errors_total[2m]) * 60",
+          "legendFormat": "errors/min", "refId": "B"
+        }
+      ],
+      "options": {
+        "tooltip": { "mode": "multi" },
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "color": { "mode": "palette-classic" } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "errors/min" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }] },
+          { "matcher": { "id": "byName", "options": "orders/min" },
+            "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "green" } }] }
+        ]
+      }
+    }
+
+  ]
+}

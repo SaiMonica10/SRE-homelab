@@ -1,0 +1,37 @@
+# Promtail — log shipper. Discovers containers via Docker socket, ships their
+# stdout/stderr to Loki. Parses JSON log lines from the app to extract trace_id
+# as a Loki label, enabling trace↔log correlation in Grafana.
+
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: docker
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 5s
+    relabel_configs:
+      # Strip the leading slash from the container name (e.g. /sre_orders_api → sre_orders_api)
+      - source_labels: [__meta_docker_container_name]
+        regex: '/(.*)'
+        target_label: container
+      # Use the compose service label as the service name for LogQL queries
+      - source_labels: [__meta_docker_container_label_com_docker_compose_service]
+        target_label: service
+    pipeline_stages:
+      # Parse JSON log lines emitted by the app
+      - json:
+          expressions:
+            trace_id: trace_id
+            level: level
+      # Promote trace_id and level to Loki index labels so you can filter by them
+      - labels:
+          trace_id:
+          level:
