@@ -1,0 +1,112 @@
+# ══════════════════════════════════════════════════════════════════════════════
+#  Alertmanager Configuration
+#
+#  Two key concepts demonstrated here:
+#
+#  1. GROUPING — related alerts fire as a single notification, not one ping
+#     per alert. When Postgres goes down, you get ONE ticket covering
+#     PostgresDown + RabbitMQQueueDepth + SLOErrorBurnRate, not three.
+#
+#  2. INHIBITION — when a root-cause alert fires, it automatically suppresses
+#     its symptom alerts. PostgresDown silences SLOErrorBurnRateP1/P2.
+#     This is "alert correlation" — the system understands causality.
+#     Without inhibition, oncall sees 5 alerts and must figure out they're
+#     all caused by one thing. With inhibition, they see one: PostgresDown.
+#
+#  Receivers in this homelab are stubs — they don't send real notifications.
+#  In production, 'pagerduty-critical' would call PagerDuty; 'default' would
+#  post to Slack. The routing and inhibition logic is identical regardless.
+# ══════════════════════════════════════════════════════════════════════════════
+
+global:
+  # How long to wait before declaring a resolved alert as resolved.
+  # Prevents flapping if a brief recovery triggers a resolve + re-fire.
+  resolve_timeout: 5m
+
+# ── Routing Tree ──────────────────────────────────────────────────────────────
+# Alertmanager walks the route tree top-to-bottom, taking the first match.
+# Alerts not matched by any child route fall through to the root receiver.
+
+route:
+  receiver: default
+  group_by: [alertname, layer]   # group alerts that share these label values
+  group_wait: 30s                # wait this long for more alerts before sending the first notification
+  group_interval: 5m             # wait this long before sending a notification for new alerts in an existing group
+  repeat_interval: 4h            # re-notify if an alert is still firing after this duration
+
+  routes:
+
+    # Critical alerts (P1) — fast group_wait and repeat, would page oncall
+    - matchers:
+        - severity = critical
+      receiver: pagerduty-critical
+      group_wait: 10s
+      repeat_interval: 1h
+
+    # Noisy demo alerts — routed to a sink with a very long repeat_interval
+    # so they appear in the UI but don't generate repeated notifications.
+    # This lets you observe the volume of noise without being spammed.
+    - matchers:
+        - noise = "true"
+      receiver: noise-sink
+      group_wait: 30s
+      repeat_interval: 24h
+
+# ── Inhibition Rules ──────────────────────────────────────────────────────────
+# An inhibition rule suppresses (mutes) target alerts when a source alert fires.
+# This models root-cause → symptom relationships.
+
+inhibit_rules:
+
+  # ROOT CAUSE: PostgresDown
+  # SYMPTOMS SILENCED: SLO burn-rate alerts + the noisy AnyFiveXX alert
+  #
+  # When Postgres is down, the orders-api returns 503 for every write.
+  # That drives up the error rate and fires SLO alerts — but those SLO
+  # alerts don't add information. The root cause IS PostgresDown.
+  # Oncall should fix Postgres, not hunt for why the error rate is high.
+  - source_matchers:
+      - alertname = PostgresDown
+    target_matchers:
+      - alertname =~ "SLOErrorBurnRate.*|AnyFiveXX"
+    # No 'equal' field — inhibit regardless of other label values.
+    # In production you'd add equal: [cluster, environment] to scope it.
+
+  # ROOT CAUSE: SLOErrorBurnRateP1 (severe)
+  # SYMPTOM SILENCED: SLOErrorBurnRateP2 (less severe, same SLO)
+  #
+  # When a P1 is already paging oncall, suppress the P2 for the same SLO.
+  # Both fire for the same underlying condition at different thresholds —
+  # the P1 is more urgent and should be the single focus.
+  - source_matchers:
+      - alertname = SLOErrorBurnRateP1
+    target_matchers:
+      - alertname = SLOErrorBurnRateP2
+    equal: [slo]  # only inhibit P2 alerts for the SAME slo label value
+
+  # ROOT CAUSE: SLOLatencyBurnRateP1
+  # SYMPTOM SILENCED: SLOLatencyBurnRateP2 (same SLO, lower severity)
+  - source_matchers:
+      - alertname = SLOLatencyBurnRateP1
+    target_matchers:
+      - alertname = SLOLatencyBurnRateP2
+    equal: [slo]
+
+# ── Receivers ─────────────────────────────────────────────────────────────────
+# Receivers define WHERE notifications go. In this homelab they are stubs.
+# Replace with real webhook_configs / pagerduty_configs for production.
+
+receivers:
+  - name: default
+    # In production: slack_configs, email_configs, etc.
+
+  - name: pagerduty-critical
+    # In production:
+    # pagerduty_configs:
+    #   - routing_key: <your-integration-key>
+    #     description: '{{ template "pagerduty.default.description" . }}'
+
+  - name: noise-sink
+    # Intentionally empty — noisy alerts appear in the UI but generate
+    # no outbound notifications. This is the homelab equivalent of
+    # "mute this alert forever" that tired oncall engineers resort to.

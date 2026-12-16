@@ -179,6 +179,25 @@ services:
       - rabbitmq
     restart: unless-stopped
 
+  # ── Step 4: Alertmanager ───────────────────────────────────────────────────
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: sre_alertmanager
+    networks: [observability]
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+      # --web.listen-address default is :9093; explicit here for clarity
+      - "--web.listen-address=0.0.0.0:9093"
+    ports:
+      - "9093:9093"   # Alertmanager UI + API
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
   # ── Step 2: Traces + Logs ──────────────────────────────────────────────────
 
   otel-collector:

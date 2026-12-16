@@ -1,0 +1,129 @@
+# ══════════════════════════════════════════════════════════════════════════════
+#  Infrastructure Alert Rules
+#
+#  These are traditional threshold-based alerts for infrastructure health.
+#  They detect symptoms at the host/container/middleware layer.
+#
+#  Inhibition note: when PostgresDown fires, Alertmanager suppresses the
+#  SLO burn-rate alerts — the root cause silences its own symptoms.
+#  See alertmanager/alertmanager.yml for the inhibition rules.
+# ══════════════════════════════════════════════════════════════════════════════
+
+groups:
+  - name: infra
+    rules:
+
+      # ── Host Layer ─────────────────────────────────────────────────────────
+
+      - alert: HostHighCPU
+        # idle% subtracted from 100 gives user+system+iowait total CPU usage
+        expr: |
+          100 - (
+            avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100
+          ) > 80
+        for: 5m
+        labels:
+          severity: warning
+          layer: host
+        annotations:
+          summary: "P2 — Host CPU > 80% for 5 minutes"
+          description: >-
+            CPU usage is {{ $value | printf "%.1f" }}% on {{ $labels.instance }}.
+            Sustained high CPU degrades all services on this host.
+            Check top-consuming containers with cAdvisor at :8080.
+
+      - alert: HostDiskSpaceLow
+        expr: |
+          (
+            node_filesystem_avail_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}
+            /
+            node_filesystem_size_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}
+          ) < 0.15
+        for: 5m
+        labels:
+          severity: warning
+          layer: host
+        annotations:
+          summary: "P2 — Root filesystem < 15% free"
+          description: >-
+            Only {{ $value | humanizePercentage }} free on {{ $labels.instance }} ({{ $labels.mountpoint }}).
+            Docker images and Loki/Tempo/Prometheus data volumes grow over time.
+            Run: docker system prune to reclaim space.
+
+      - alert: HostMemoryHigh
+        expr: |
+          (
+            1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)
+          ) * 100 > 90
+        for: 5m
+        labels:
+          severity: warning
+          layer: host
+        annotations:
+          summary: "P2 — Host memory > 90% used"
+          description: >-
+            Memory usage is {{ $value | printf "%.1f" }}%.
+            Near-full memory leads to OOM kills. Check which containers are
+            consuming the most RAM via cAdvisor at :8080.
+
+      # ── Middleware Layer — PostgreSQL ──────────────────────────────────────
+
+      - alert: PostgresDown
+        # pg_up is the postgres-exporter health metric: 1 = connected, 0 = unreachable
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          layer: middleware
+        annotations:
+          summary: "P1 — PostgreSQL unreachable"
+          description: >-
+            postgres-exporter cannot connect to PostgreSQL.
+            The orders-api will return 503 for every write request.
+            This alert INHIBITS SLOErrorBurnRateP1 and P2 — the root cause
+            (DB down) automatically silences its own symptoms (app errors).
+            Restart: docker compose restart postgres
+
+      - alert: PostgresHighConnections
+        # pg_stat_activity_count is total active connections across all states
+        expr: sum(pg_stat_activity_count) > 80
+        for: 5m
+        labels:
+          severity: warning
+          layer: middleware
+        annotations:
+          summary: "P2 — PostgreSQL connections > 80"
+          description: >-
+            {{ $value }} active connections to PostgreSQL (default limit: 100).
+            Near-saturation causes new connections to fail.
+            Check pg_stat_activity in the Postgres exporter dashboard.
+
+      # ── Middleware Layer — RabbitMQ ────────────────────────────────────────
+
+      - alert: RabbitMQQueueDepth
+        # rabbitmq_queue_messages is total messages (ready + unacked) in the queue
+        expr: rabbitmq_queue_messages{queue="orders"} > 100
+        for: 5m
+        labels:
+          severity: warning
+          layer: middleware
+        annotations:
+          summary: "P2 — RabbitMQ 'orders' queue depth > 100"
+          description: >-
+            {{ $value }} messages in the orders queue.
+            The worker may have stopped or is processing too slowly.
+            Check: docker compose logs worker
+            RabbitMQ UI: http://localhost:15672 (guest/guest)
+
+      - alert: RabbitMQDown
+        expr: rabbitmq_identity_info == 0
+        for: 1m
+        labels:
+          severity: critical
+          layer: middleware
+        annotations:
+          summary: "P1 — RabbitMQ metrics endpoint unreachable"
+          description: >-
+            Prometheus cannot scrape RabbitMQ metrics.
+            The orders-api cannot publish order events.
+            Check: docker compose logs rabbitmq
