@@ -95,16 +95,16 @@ Wait ~30 seconds for all health checks to pass, then open the UIs below.
 
 ## Service URLs
 
-| Service | URL | Credentials |
-|---------|-----|-------------|
-| **Grafana** (dashboards) | http://localhost:3000 | admin / admin |
-| **orders-api** (interactive docs) | http://localhost:8000/docs | — |
-| **Prometheus** | http://localhost:9090 | — |
-| **RabbitMQ management** | http://localhost:15672 | guest / guest |
-| **cAdvisor** (container metrics) | http://localhost:8080 | — |
-| **node-exporter** (host metrics) | http://localhost:9100/metrics | — |
-| **Loki** | http://localhost:3100 | — |
-| **Tempo** | http://localhost:3200 | — |
+| Service                           | URL                           | Credentials |
+| --------------------------------- | ----------------------------- | ----------- |
+| **Grafana** (dashboards)          | http://localhost:3000         | -           |
+| **orders-api** (interactive docs) | http://localhost:8000/docs    | —           |
+| **Prometheus**                    | http://localhost:9090         | —           |
+| **RabbitMQ management**           | http://localhost:15672        | -           |
+| **cAdvisor** (container metrics)  | http://localhost:8080         | —           |
+| **node-exporter** (host metrics)  | http://localhost:9100/metrics | —           |
+| **Loki**                          | http://localhost:3100         | —           |
+| **Tempo**                         | http://localhost:3200         | —           |
 
 ---
 
@@ -151,15 +151,15 @@ trace_id links all three for a single request.
 
 ## Roadmap
 
-| Step | What it adds | Status |
-|------|-------------|--------|
-| 1 | App + metrics scraping | ✅ Done |
-| 2 | Logs + traces | ✅ Done |
-| 3 | Grafana dashboards | ✅ Done |
-| 4 | Burn-rate alerts + Alertmanager | Upcoming |
-| 5 | Load generator (Locust) + chaos scripts | Upcoming |
-| 6 | PromQL cheatsheet + data science bridge (pandas / Prophet) | Upcoming |
-| 7 | AI observability agent — Z-score drift detection + LLM root-cause analysis via OpenRouter | Upcoming |
+| Step | What it adds                                                                              | Status   |
+| ---- | ----------------------------------------------------------------------------------------- | -------- |
+| 1    | App + metrics scraping                                                                    | ✅ Done  |
+| 2    | Logs + traces                                                                             | ✅ Done  |
+| 3    | Grafana dashboards                                                                        | ✅ Done  |
+| 4    | Burn-rate alerts + Alertmanager                                                           | Upcoming |
+| 5    | Load generator (Locust) + chaos scripts                                                   | Upcoming |
+| 6    | PromQL cheatsheet + data science bridge (pandas / Prophet)                                | Upcoming |
+| 7    | AI observability agent — Z-score drift detection + LLM root-cause analysis via OpenRouter | Upcoming |
 
 ---
 
