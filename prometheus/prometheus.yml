@@ -5,7 +5,14 @@ global:
   scrape_interval: 15s      # pull metrics from every target every 15 seconds
   evaluation_interval: 15s  # evaluate alert rules every 15 seconds
 
-# rule_files: empty dir in Step 1; alert rules (.yml files) added in Step 4
+# Alertmanager connection — Prometheus sends fired alerts here.
+# Alertmanager then handles routing, grouping, inhibition, and notifications.
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+# Alert rule files — Prometheus evaluates these on every evaluation_interval.
 rule_files:
   - "/etc/prometheus/rules/*.yml"
 

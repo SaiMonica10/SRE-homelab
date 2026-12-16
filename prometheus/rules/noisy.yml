@@ -1,0 +1,107 @@
+# ══════════════════════════════════════════════════════════════════════════════
+#  Deliberately Noisy Alerts — Alert Fatigue Demo
+#
+#  PURPOSE: These alerts are intentionally badly configured.
+#  They demonstrate the alert fatigue problem: static thresholds set too low
+#  cause constant paging, so oncall engineers learn to ignore all alerts.
+#
+#  Every alert in this file will fire within minutes of starting the stack.
+#  Compare the Alertmanager UI before and after Step 4 to see the difference
+#  between noise-generating static thresholds and SLO burn-rate alerts.
+#
+#  LESSON:
+#    noisy.yml  → fires constantly → oncall ignores it → real P1 goes unseen
+#    slo.yml    → fires only when budget burns → oncall trusts it → incidents caught
+#
+#  In Alertmanager, noisy alerts are routed to a "noise-sink" receiver with a
+#  24h repeat_interval so they don't spam notifications, but they remain visible
+#  in the UI to show the volume of noise these bad rules generate.
+# ══════════════════════════════════════════════════════════════════════════════
+
+groups:
+  - name: noisy_demo
+    rules:
+
+      # ── 1. Fires on the very first 5xx — no tolerance at all ──────────────
+      # A production system will occasionally return a 5xx due to transient
+      # timeouts, deployments, or retries. This alert fires on the first one.
+      # Result: oncall gets paged for every restart, deploy, or blip.
+      - alert: AnyFiveXX
+        expr: rate(http_requests_total{status=~"5.."}[1m]) > 0
+        labels:
+          severity: warning
+          noise: "true"
+        annotations:
+          summary: "[NOISY] Any 5xx detected in the last minute"
+          description: >-
+            At least one 5xx response in the last 60 seconds.
+            This alert fires even for a single error during a rolling deploy.
+            Compare to SLOErrorBurnRateP1 which only fires when the error
+            budget is draining faster than the SLO can tolerate.
+
+      # ── 2. CPU threshold too low — fires immediately on any active host ───
+      # Docker Compose with 10+ containers will idle above 10% CPU.
+      # This fires as soon as the stack starts and never resolves during the lab.
+      - alert: HighCPU10Percent
+        expr: |
+          100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[1m])) * 100) > 10
+        labels:
+          severity: warning
+          noise: "true"
+        annotations:
+          summary: "[NOISY] CPU > 10% (threshold too low)"
+          description: >-
+            CPU is {{ $value | printf "%.1f" }}%.
+            Any active Docker host runs above 10% CPU just from the daemon and
+            system processes. This alert fires 24/7.
+            A meaningful threshold would be > 80% sustained for 5 minutes.
+
+      # ── 3. Memory threshold too low — fires on any running OS ─────────────
+      # Docker, the OS kernel, and running containers consume well above 5%
+      # of RAM immediately after boot. This fires before the first order is placed.
+      - alert: MemoryOver5Percent
+        expr: |
+          (
+            1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)
+          ) * 100 > 5
+        labels:
+          severity: warning
+          noise: "true"
+        annotations:
+          summary: "[NOISY] Memory > 5% used (threshold too low)"
+          description: >-
+            Memory is {{ $value | printf "%.1f" }}% used.
+            An 8 GB host running this stack will be at 20–30% immediately.
+            A meaningful threshold would be > 90% sustained for 5 minutes.
+
+      # ── 4. Fires when Postgres has ANY connections at all ─────────────────
+      # The postgres-exporter itself holds 1–2 connections to scrape metrics.
+      # This fires the moment the exporter starts, regardless of app load.
+      - alert: PostgresHasConnections
+        expr: sum(pg_stat_activity_count) > 1
+        labels:
+          severity: warning
+          noise: "true"
+        annotations:
+          summary: "[NOISY] Postgres has connections (threshold too low)"
+          description: >-
+            {{ $value }} connections to PostgreSQL.
+            The exporter alone holds 1 connection to read pg_stat_*.
+            A meaningful alert would fire at > 80 connections (pool saturation).
+
+      # ── 5. Fires when any order is in-flight in RabbitMQ ─────────────────
+      # The queue will have messages whenever orders are being created faster
+      # than the worker can process them — this is normal, expected behavior.
+      # Firing here means every peak period pages oncall for no reason.
+      - alert: RabbitMQQueueHasAnyMessages
+        expr: rabbitmq_queue_messages{queue="orders"} > 0
+        labels:
+          severity: warning
+          noise: "true"
+        annotations:
+          summary: "[NOISY] Orders queue non-empty (threshold too low)"
+          description: >-
+            {{ $value }} messages in the orders queue.
+            Any positive queue depth during order processing fires this alert.
+            A meaningful alert would fire at > 100 messages sustained for 5
+            minutes, indicating the worker is not keeping up.

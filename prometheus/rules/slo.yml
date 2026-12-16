@@ -1,0 +1,129 @@
+# ══════════════════════════════════════════════════════════════════════════════
+#  SLO Burn-Rate Alert Rules  (Google SRE Workbook multi-window approach)
+#
+#  SLO target: 99.5% of HTTP requests must succeed (0.5% error budget).
+#
+#  Why multi-window?
+#    A simple "error_rate > 1%" alert fires on a 1-minute blip AND on a slow
+#    drain that will breach the SLO in 6 hours. Multi-window burn rate
+#    distinguishes these two situations by requiring BOTH a long window (trend)
+#    AND a short window (still happening now) to be elevated.
+#
+#  How burn rate translates to urgency:
+#    burn_rate = observed_error_rate / allowed_error_rate
+#    For a 30-day SLO with 0.5% budget:
+#      14.4× → budget exhausted in ~2 days  → page immediately  (P1)
+#       6.0× → budget exhausted in ~5 days  → create a ticket   (P2)
+# ══════════════════════════════════════════════════════════════════════════════
+
+groups:
+  - name: slo_burn_rate
+    rules:
+
+      # ── P1 Error Burn-Rate — page immediately ──────────────────────────────
+      # Both windows must exceed the threshold to avoid false positives from
+      # short spikes (long window would be low even if 5-min is high).
+      - alert: SLOErrorBurnRateP1
+        expr: |
+          (
+            rate(http_requests_total{status=~"5.."}[1h])
+            /
+            rate(http_requests_total[1h])
+          ) > (14.4 * 0.005)
+          and
+          (
+            rate(http_requests_total{status=~"5.."}[5m])
+            /
+            rate(http_requests_total[5m])
+          ) > (14.4 * 0.005)
+        for: 2m
+        labels:
+          severity: critical
+          slo: orders_availability
+          layer: app
+        annotations:
+          summary: "P1 — SLO error budget burning critically fast"
+          description: >-
+            Error rate {{ $value | humanizePercentage }} exceeds 7.2% (14.4× burn rate).
+            Both 1h and 5m windows elevated — this is not a spike.
+            At this rate the monthly error budget is exhausted in ~2 days.
+            Check /orders endpoint for 5xx errors.
+
+      # ── P2 Error Burn-Rate — create a ticket ──────────────────────────────
+      # 6× burn rate is slower but will still breach the SLO within ~5 days.
+      # 15m for: confirms the elevated rate is sustained, not a brief blip.
+      - alert: SLOErrorBurnRateP2
+        expr: |
+          (
+            rate(http_requests_total{status=~"5.."}[6h])
+            /
+            rate(http_requests_total[6h])
+          ) > (6 * 0.005)
+          and
+          (
+            rate(http_requests_total{status=~"5.."}[30m])
+            /
+            rate(http_requests_total[30m])
+          ) > (6 * 0.005)
+        for: 15m
+        labels:
+          severity: warning
+          slo: orders_availability
+          layer: app
+        annotations:
+          summary: "P2 — SLO error budget draining steadily"
+          description: >-
+            Error rate {{ $value | humanizePercentage }} exceeds 3.0% (6× burn rate).
+            Sustained across 6h and 30m windows.
+            At this rate the monthly error budget is exhausted in ~5 days.
+            Investigate before this escalates to a P1.
+
+      # ── P1 Latency Burn-Rate — page immediately ────────────────────────────
+      # SLO target: p95 latency < 500 ms.
+      # Two-window validation: long window catches a trend, short window
+      # confirms it's still happening now (not just a historical blip).
+      # The add_latency chaos function injects 500 ms of network delay,
+      # which immediately pushes p95 above 500 ms and fires this alert.
+      - alert: SLOLatencyBurnRateP1
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(http_request_duration_seconds_bucket[1h])) by (le)
+          ) > 0.5
+          and
+          histogram_quantile(0.95,
+            sum(rate(http_request_duration_seconds_bucket[5m])) by (le)
+          ) > 0.5
+        for: 2m
+        labels:
+          severity: critical
+          slo: orders_latency
+          layer: app
+        annotations:
+          summary: "P1 — p95 latency SLO breach (> 500 ms)"
+          description: >-
+            p95 request latency is {{ $value | humanizeDuration }} over both the 1h
+            and 5m windows (SLO threshold: 500 ms).
+            Check for network latency injection (tc netem), database slowness,
+            or resource saturation.
+
+      # ── P2 Latency Burn-Rate — create a ticket ────────────────────────────
+      - alert: SLOLatencyBurnRateP2
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(http_request_duration_seconds_bucket[6h])) by (le)
+          ) > 0.25
+          and
+          histogram_quantile(0.95,
+            sum(rate(http_request_duration_seconds_bucket[30m])) by (le)
+          ) > 0.25
+        for: 15m
+        labels:
+          severity: warning
+          slo: orders_latency
+          layer: app
+        annotations:
+          summary: "P2 — p95 latency approaching SLO limit (> 250 ms)"
+          description: >-
+            p95 request latency is {{ $value | humanizeDuration }} across 6h and 30m
+            windows (warning threshold: 250 ms, SLO limit: 500 ms).
+            Investigate before latency degrades further.
